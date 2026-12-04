@@ -46,7 +46,8 @@ type Graph struct {
 
 // Node is valid during [ValidFrom, ValidUntil), nil means unbounded on that side.
 // A node is identified by its Id, which is unique over the whole document, so a node has exactly one validity.
-// ResourceType and ResourceId never change; a different resource is a different node.
+// ResourceType and ResourceId never change; a different resource is a different node. A location, a node without
+// ResourceId that is neither a device nor a thing, is the exception: one without a ResourceType may get one in an edit.
 type Node struct {
 	Id           string            `json:"id"`
 	Attributes   []Attribute       `json:"attributes"`

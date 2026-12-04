@@ -835,3 +835,143 @@ func TestGraphEnsureValidEdgeWeightsChangesTheEdgeItFound(t *testing.T) {
 		t.Errorf("%#v", h.Edges[0])
 	}
 }
+
+// untypedGraph is parentGraph as moses mirrors it: the locations carry no resource type, and pb had a child y
+// until 06-30, so the graph has a history.
+func untypedGraph() Graph {
+	g := parentGraph()
+	g.Nodes = slices.Clone(g.Nodes)
+	for i := range g.Nodes {
+		if g.Nodes[i].ResourceType == "test" {
+			g.Nodes[i].ResourceType = ""
+		}
+	}
+	g.Nodes = append(g.Nodes, Node{Id: "y", ResourceType: "device", ResourceId: "dy", ValidUntil: day("06-30")})
+	g.Edges = append(slices.Clone(g.Edges), Edge{Id: "y>pb", FromNodeId: "y", ToNodeId: "pb", Weight: 100, ValidUntil: day("06-30")})
+	return g
+}
+
+func typedLocations(g Graph, resourceType GraphResourceType) Graph {
+	g.Nodes = slices.Clone(g.Nodes)
+	for i := range g.Nodes {
+		if g.Nodes[i].ResourceId == "" {
+			g.Nodes[i].ResourceType = resourceType
+		}
+	}
+	return g
+}
+
+func TestGraphEditTypesLocations(t *testing.T) {
+	useCountingIds(t)
+	now := dayValue("09-01")
+
+	t.Run("a correction gives the locations their type and keeps the history", func(t *testing.T) {
+		stored := untypedGraph()
+		result, err := stored.Edit(typedLocations(stored.At(now), "dashboard-custom"), now, nil, GraphEditModeCorrection)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := typedLocations(stored, "dashboard-custom")
+		if !sameGraph(result, want) {
+			t.Errorf("got %#v, want %#v", result, want)
+		}
+	})
+
+	t.Run("a change gives them their type over their whole validity", func(t *testing.T) {
+		stored := untypedGraph()
+		result, err := stored.Edit(typedLocations(stored.At(now), "dashboard-custom"), now, nil, GraphEditModeChange)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := typedLocations(stored, "dashboard-custom")
+		if !sameGraph(result, want) {
+			t.Errorf("got %#v, want %#v", result, want)
+		}
+	})
+
+	t.Run("a location that is not valid at the instant is not in the body and keeps what it has", func(t *testing.T) {
+		stored := untypedGraph()
+		stored.Nodes = append(stored.Nodes, Node{Id: "pe", ValidUntil: day("06-30")})
+		stored.Edges = append(stored.Edges, Edge{Id: "pe>root", FromNodeId: "pe", ToNodeId: "root", Weight: 100, ValidUntil: day("06-30")})
+		result, err := stored.Edit(typedLocations(stored.At(now), "dashboard-custom"), now, nil, GraphEditModeCorrection)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := typedLocations(stored, "dashboard-custom")
+		want.Nodes[len(want.Nodes)-1].ResourceType = ""
+		if !sameGraph(result, want) {
+			t.Errorf("got %#v, want %#v", result, want)
+		}
+	})
+
+	t.Run("a body without a type keeps the type of a typed location", func(t *testing.T) {
+		stored := typedLocations(untypedGraph(), "dashboard-custom")
+		result, err := stored.Edit(typedLocations(stored.At(now), ""), now, nil, GraphEditModeCorrection)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !sameGraph(result, stored) {
+			t.Errorf("got %#v, want %#v", result, stored)
+		}
+	})
+
+	t.Run("without a history the body is stored, with the types it does not name kept", func(t *testing.T) {
+		stored := typedLocations(parentGraph(), "dashboard-custom")
+		body := typedLocations(stored, "")
+		body.Nodes = append(body.Nodes, Node{Id: "pd"})
+		body.Edges = append(slices.Clone(body.Edges), Edge{Id: "pd>root", FromNodeId: "pd", ToNodeId: "root", Weight: 100})
+		result, err := stored.Edit(body, now, nil, GraphEditModeCorrection)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := typedLocations(body, "dashboard-custom")
+		want.Nodes[len(want.Nodes)-1].ResourceType = ""
+		if !sameGraph(result, want) {
+			t.Errorf("got %#v, want %#v", result, want)
+		}
+		if body.Nodes[0].ResourceType != "" {
+			t.Error("the body was modified")
+		}
+	})
+
+	refused := []struct {
+		name   string
+		stored Graph
+		mutate func(n *Node)
+	}{
+		{"a typed location may not take another type", typedLocations(untypedGraph(), "dashboard-custom"), func(n *Node) { n.ResourceType = "other" }},
+		{"a location may not become a device", untypedGraph(), func(n *Node) { n.ResourceType, n.ResourceId = GraphResourceTypeDevice, "d" }},
+		{"a location may not become a thing", untypedGraph(), func(n *Node) { n.ResourceType = GraphResourceTypeThing }},
+		{"a location may not take a resource id", untypedGraph(), func(n *Node) { n.ResourceType, n.ResourceId = "dashboard-custom", "r" }},
+	}
+	for _, tc := range refused {
+		t.Run(tc.name, func(t *testing.T) {
+			body := tc.stored.At(now)
+			body.Nodes = slices.Clone(body.Nodes)
+			i := slices.IndexFunc(body.Nodes, func(n Node) bool { return n.Id == "pa" })
+			tc.mutate(&body.Nodes[i])
+			_, err := tc.stored.Edit(body, now, nil, GraphEditModeCorrection)
+			if err == nil || !strings.Contains(err.Error(), "resource of node pa may not change") {
+				t.Errorf("got %v", err)
+			}
+		})
+	}
+
+	t.Run("a device may not drop its type", func(t *testing.T) {
+		stored := untypedGraph()
+		body := stored.At(now)
+		body.Nodes = slices.Clone(body.Nodes)
+		i := slices.IndexFunc(body.Nodes, func(n Node) bool { return n.Id == "x" })
+		body.Nodes[i].ResourceType = ""
+		_, err := stored.Edit(body, now, nil, GraphEditModeCorrection)
+		if err == nil || !strings.Contains(err.Error(), "resource of node x may not change") {
+			t.Errorf("got %v", err)
+		}
+	})
+}
+
+func sameGraph(a Graph, b Graph) bool {
+	x, _ := json.Marshal(a)
+	y, _ := json.Marshal(b)
+	return string(x) == string(y)
+}

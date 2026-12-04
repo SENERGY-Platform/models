@@ -82,6 +82,12 @@ func (this Graph) Edit(body Graph, at time.Time, until *time.Time, mode string) 
 		//nothing has a history yet: the corrected state is the body, as it was before graphs had validities
 		result = body
 		result.Id = this.Id
+		result.Nodes = slices.Clone(body.Nodes)
+		for i, node := range result.Nodes {
+			if j := slices.IndexFunc(this.Nodes, func(n Node) bool { return n.Id == node.Id }); j >= 0 && node.isLocation() {
+				result.Nodes[i].ResourceType = locationType(this.Nodes[j], node)
+			}
+		}
 		return result, nil
 	}
 	return this.edit(body, at, until, mode)
@@ -129,11 +135,31 @@ func (this Graph) validEditNodeResources(body Graph) error {
 			continue
 		}
 		stored := this.Nodes[i]
-		if stored.ResourceType != bodyNode.ResourceType || stored.ResourceId != bodyNode.ResourceId {
-			return fmt.Errorf("resource of node %v may not change, a different resource is a different node", bodyNode.Id)
+		if stored.ResourceType == bodyNode.ResourceType && stored.ResourceId == bodyNode.ResourceId {
+			continue
 		}
+		if stored.isLocation() && bodyNode.isLocation() && (stored.ResourceType == "" || bodyNode.ResourceType == "") {
+			continue
+		}
+		return fmt.Errorf("resource of node %v may not change, a different resource is a different node", bodyNode.Id)
 	}
 	return nil
+}
+
+// isLocation reports whether the node stands for no resource: a place in the graph rather than a device or a thing.
+// Writers name such nodes with a type of their own (dashboard-custom) or none at all, so a location without a type
+// is the same node as the location with one: an edit may give it its type, and a body without one keeps it.
+func (this Node) isLocation() bool {
+	return this.ResourceId == "" && this.ResourceType != GraphResourceTypeDevice && this.ResourceType != GraphResourceTypeThing
+}
+
+// locationType is the resource type a location keeps or gets in an edit: the one the body names, or the stored one
+// where the body names none.
+func locationType(stored Node, body Node) GraphResourceType {
+	if body.ResourceType != "" {
+		return body.ResourceType
+	}
+	return stored.ResourceType
 }
 
 type graphEdit struct {
@@ -519,6 +545,10 @@ func (this graphEdit) nodes(body []Node) (result []Node, addedIds map[string]boo
 		stored.Attributes, err = this.attributes(stored.Attributes, bodyNode.Attributes)
 		if err != nil {
 			return nil, nil, fmt.Errorf("node %v: %w", stored.Id, err)
+		}
+		if stored.isLocation() {
+			//a node has one validity, so its type holds over the whole of it in either mode
+			stored.ResourceType = locationType(stored, bodyNode)
 		}
 		replacements[i] = []Node{stored}
 	}
