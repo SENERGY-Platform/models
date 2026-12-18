@@ -111,6 +111,7 @@ func (this Element) Validate(kind ValidationKind, optionals map[string]bool) err
 			if this.MessageEvent.Selection.SelectedGenericEventSource.FilterType == "" {
 				return errors.New("missing filter_type in selected_generic_source")
 			}
+			// filter_ids is only checked for presence; for filter_type "operatorId" the order is "<pipeline id>:<operator id>", see GenericEventSource
 			if this.MessageEvent.Selection.SelectedGenericEventSource.FilterIds == "" {
 				return errors.New("missing filter_ids in selected_generic_source")
 			}

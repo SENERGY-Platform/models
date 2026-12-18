@@ -125,8 +125,13 @@ type SelectionOption struct {
 
 type GenericEventSource struct {
 	FilterType string `json:"filter_type"`
-	FilterIds  string `json:"filter_ids"`
-	Topic      string `json:"topic"`
+	// FilterIds identifies the source. For FilterType "operatorId" it is "<pipeline id>:<operator id>",
+	// the order of the analytics-serving export filter and of kafka2mqtt-manager.
+	// The analytics-flow-engine pipeline request (nodes[].inputs[].filterIds) and the filterValue of a deployed
+	// operator's input topic use the opposite order, "<operator id>:<pipeline id>".
+	// The parts must not be copied between these interfaces unchanged; a receiving service rejects swapped parts by default.
+	FilterIds string `json:"filter_ids"`
+	Topic     string `json:"topic"`
 }
 
 type SelectionDevice struct {
